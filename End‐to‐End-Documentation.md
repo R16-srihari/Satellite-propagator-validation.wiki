@@ -1,5 +1,3 @@
-# End-to-End Documentation
-
 This document consolidates the repository's end-to-end usage and module details.
 
 ## 1. End-to-End Program: leo_simulator.py
