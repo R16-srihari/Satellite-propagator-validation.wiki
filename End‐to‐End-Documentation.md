@@ -8,11 +8,11 @@ This document consolidates the repository's end-to-end usage and module details.
 
 - Loads orbit parameters (defaults or STK_input/Satellite1.opm when available)
 - Converts Keplerian elements to ECI Cartesian state
-- Integrates trajectory over 24 hours
+- Integrates trajectory over 24 hours using a selectable propagation scheme (`rk78` or `symplectic`)
 - Exports Cartesian states, orbital elements, and conservation metrics to CSV
 - Runs validation routines (energy, angular momentum, analytical comparison)
 - Produces conservation plots using analytical-state baselines for error visualization
-- Mirrors terminal logs to `output/terminal_log.txt`
+- Mirrors terminal logs to per-integrator logs in `output/<integrator>/terminal_log.txt`
 
 ### 1.2 Python Run CLI Modes (`leo_simulator.py`)
 
@@ -24,10 +24,22 @@ This script provides three execution modes:
 python leo_simulator.py
 ```
 
+- Script execution with explicit integrator:
+
+```bash
+python leo_simulator.py --integrator symplectic
+```
+
 - Module execution:
 
 ```bash
 python -m leo_simulator
+```
+
+- Module execution with explicit integrator:
+
+```bash
+python -m leo_simulator --integrator rk78
 ```
 
 - Programmatic execution:
@@ -36,19 +48,27 @@ python -m leo_simulator
 python -c "from leo_simulator import run_simulation; run_simulation()"
 ```
 
-All three modes run the same simulation workflow and write outputs to `output/`.
+- Programmatic execution with explicit integrator argument list:
+
+```bash
+python -c "from leo_simulator import run_simulation; run_simulation(['--integrator', 'symplectic'])"
+```
+
+The default integrator is `rk78` when `--integrator` is not provided.
+All three modes run the same simulation workflow and write outputs to `output/<integrator>/`.
 
 ### 1.3 Generated Outputs
 
-- `output/orbit_cartesian.csv`
-- `output/orbit_elements.csv`
-- `output/orbit_energy.csv`
-- `output/energy_conservation.csv`
-- `output/angular_momentum_conservation.csv`
-- `output/analytical_comparison.csv`
-- `output/energy_vs_time.png`
-- `output/angular_momentum_vs_time.png`
-- `output/terminal_log.txt`
+- `output/<integrator>/orbit_cartesian.csv`
+- `output/<integrator>/orbit_elements.csv`
+- `output/<integrator>/orbit_energy.csv`
+- `output/<integrator>/energy_conservation.csv`
+- `output/<integrator>/angular_momentum_conservation.csv`
+- `output/<integrator>/analytical_comparison.csv`
+- `output/<integrator>/energy_vs_time.png`
+- `output/<integrator>/angular_momentum_vs_time.png`
+- `output/<integrator>/terminal_log.txt`
+- `output/terminal_log.txt` (root pointer file indicating latest integrator-specific log)
 
 ## 2. STK Post-Processing Program: STK_output_energy_angular_momentum_errors.py
 
@@ -109,6 +129,18 @@ Standalone adaptive Runge-Kutta 8(7) integrator (DOP853-style) that implements e
 
 Creates simulation result artifacts: Cartesian history CSV, Keplerian elements CSV (via `keplerian_from_eci`), energy and angular momentum time series CSVs, and console summaries.
 
+### 3.9 `src/symplectic_integrate.py`
+
+Standalone fixed-step Velocity Verlet (symplectic leapfrog) integrator used for the `--integrator symplectic` propagation pathway.
+
+Key details:
+
+- Method: kick-drift-kick Velocity Verlet update
+- Intended state layout: even-sized `[r, v]` state vector (for this project: `[x, y, z, vx, vy, vz]`)
+- Output behavior: returns states exactly at requested `t_eval` times
+- Option handling: uses `SymplecticStep` when provided; otherwise falls back to `InternalStep` / `InitialStep`
+- Return contract: `(t_eval, y_out, stats)` where `stats` includes accepted/rejected step counters, function evaluations, final time/state, and first accepted step metadata for consistent reporting with RK78 path
+
 ## 4. Validation Module Documentation (validation/)
 
 ### 4.1 `validation/energy_check.py`
@@ -136,7 +168,8 @@ Generates diagnostic plots of energy and angular momentum vs. time, including zo
 
 ### 5.2 Runtime output
 
-Simulation and post-processing artifacts are written to `output/` by default.
+Simulation artifacts are written to `output/<integrator>/` by default, where `<integrator>` is `rk78` or `symplectic`.
+The root `output/terminal_log.txt` is retained as a pointer to the latest integrator-specific log.
 
 ### 5.3 Typical Workflows (quick commands)
 
@@ -144,6 +177,12 @@ Run the complete simulation and validation:
 
 ```bash
 python leo_simulator.py
+```
+
+Run with the symplectic integrator:
+
+```bash
+python leo_simulator.py --integrator symplectic
 ```
 
 Generate STK conservation error figures from default input:
