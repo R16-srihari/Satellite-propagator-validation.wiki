@@ -123,7 +123,7 @@ Computes a reference Keplerian state at a requested time. Uses a circular-orbit 
 
 ### 3.7 `src/rk78_integrate.py`
 
-Standalone adaptive Runge-Kutta 8(7) integrator (DOP853-style) that implements embedded error control and adaptive step-size selection. Accepts options such as `RelTol`, `AbsTol`, `MaxStep`, and `InternalStep`, and returns sampled states plus integration statistics.
+Standalone adaptive Prince-Dormand RK7(8) integrator that implements embedded error control and adaptive step-size selection. Accepts options such as `RelTol`, `AbsTol`, `MaxStep`, and `InternalStep`, and returns sampled states plus integration statistics.
 
 ### 3.8 `src/export_results.py`
 
