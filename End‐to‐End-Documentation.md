@@ -6,8 +6,9 @@ This document consolidates the repository's end-to-end usage and module details.
 
 `leo_simulator.py` is the primary simulation pipeline. It:
 
-- Loads orbit parameters (defaults or STK_input/Satellite1.opm when available)
-- Converts Keplerian elements to ECI Cartesian state
+- Loads orbit summary parameters (defaults or STK_input/Satellite1.opm when available)
+- Builds the propagated initial state directly from OPM Cartesian fields (`X`, `Y`, `Z`, `X_DOT`, `Y_DOT`, `Z_DOT`) when present
+- Uses Keplerian-to-ECI conversion only as a fallback initialization path when OPM Cartesian fields are unavailable
 - Integrates trajectory over 24 hours using a selectable propagation scheme (`rk78` or `symplectic`)
 - Exports Cartesian states, orbital elements, and conservation metrics to CSV
 - Runs validation routines (energy, angular momentum, analytical comparison)
@@ -103,7 +104,7 @@ Defines immutable physical and mathematical constants via a `Constants` dataclas
 
 ### 3.2 `src/orbital_parameters.py`
 
-Builds an `OrbitParameters` dataclass from defaults or an OPM file, parsing Keplerian elements and computing derived quantities such as mean motion, period, specific energy, and angular momentum.
+Builds an `OrbitParameters` dataclass from defaults or an OPM file. In the current main branch it prefers OPM Cartesian state parsing and computes derived quantities from that state (`a`, `e`, `i`, `Ω`, `ω`, `ν`, period, specific energy, angular momentum). It also provides a helper to read OPM Cartesian vectors for direct propagation initialization.
 
 ### 3.3 `src/gravity_ode.py`
 
@@ -111,7 +112,7 @@ Defines the two-body state derivative for `[x,y,z,vx,vy,vz]` → `[vx,vy,vz,ax,a
 
 ### 3.4 `src/eci_from_keplerian.py`
 
-Converts Keplerian elements to ECI Cartesian vectors by computing perifocal position/velocity and applying rotation sequence (RAAN, inclination, argument of perigee).
+Converts Keplerian elements to ECI Cartesian vectors by computing perifocal position/velocity and applying rotation sequence (RAAN, inclination, argument of perigee). In the current simulation flow this is primarily used as a fallback initializer and by analytical-reference utilities.
 
 ### 3.5 `src/keplerian_from_eci.py`
 
@@ -123,7 +124,16 @@ Computes a reference Keplerian state at a requested time. Uses a circular-orbit 
 
 ### 3.7 `src/rk78_integrate.py`
 
-Standalone adaptive Prince-Dormand RK7(8) integrator that implements embedded error control and adaptive step-size selection. Accepts options such as `RelTol`, `AbsTol`, `MaxStep`, and `InternalStep`, and returns sampled states plus integration statistics.
+Adaptive DOP853-coefficient RK7(8)-style integrator with embedded error control and adaptive step-size selection.
+
+Key implementation details in the current `main` branch:
+
+- Uses `scipy.integrate._ivp.dop853_coefficients` as the tableau source (`A`, `B`, `C`, `E5`, `E3`, `N_STAGES`).
+- Integrates exactly at requested `t_eval` output times by clamping each internal step to the next output time.
+- Validates inputs: `t_eval` must be strictly monotonic with at least two points and nonzero span; `MaxStep` and optional requested step must be positive.
+- Supports step options: `RelTol`, `AbsTol`, `MaxStep`, and requested first/internal step via `InternalStep` (fallback aliases: `InitialStep`, then `FirstStep`).
+- Uses blended embedded error norm from `E5` and `E3` with safety-factor adaptation (`SAFETY=0.9`, min/max growth factors `0.2/2.0`).
+- Returns `(t_eval, y_out, stats)` where `stats` includes `accepted_steps`, `rejected_steps`, `function_evaluations`, `final_time`, `final_state`, `first_attempt_error_norm`, and `first_accepted_step`.
 
 ### 3.8 `src/export_results.py`
 
