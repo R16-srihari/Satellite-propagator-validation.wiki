@@ -77,13 +77,13 @@ All three modes run the same simulation workflow and write outputs to `output/<i
 
 This script reads an STK results CSV (default: `STK_input/Satellite1_Results.csv`) and extracts:
 
-- `Delaunay_G (km^2/sec)` (specific angular momentum proxy)
-- `Semi-major Axis (km)`
+- `Delaunay_G (m^2/sec)` (specific angular momentum proxy)
+- `Semi-major Axis (m)`
 
 It computes specific orbital energy using `epsilon = -mu / (2a)` (where `mu` is Earth's gravitational parameter) and generates:
 
-- Angular momentum error plot (`h - mean(h)`)
-- Energy error plot (`epsilon - mean(epsilon)`)
+- Angular momentum error plot (`h - analytical_h`)
+- Energy error plot (`epsilon - analytical_epsilon`)
 - Optional CSV of time, angular momentum, and computed energy
 
 ### 2.2 CLI Interface
