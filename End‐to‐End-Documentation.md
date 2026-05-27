@@ -63,6 +63,7 @@ All three modes run the same simulation workflow and write outputs to `output/<i
 - `output/<integrator>/orbit_cartesian.csv`
 - `output/<integrator>/orbit_elements.csv`
 - `output/<integrator>/orbit_energy.csv`
+ - `output/<integrator>/orbit_angular_momentum.csv`  
 - `output/<integrator>/energy_conservation.csv`
 - `output/<integrator>/angular_momentum_conservation.csv`
 - `output/<integrator>/analytical_comparison.csv`
@@ -71,19 +72,24 @@ All three modes run the same simulation workflow and write outputs to `output/<i
 - `output/<integrator>/terminal_log.txt`
 - `output/terminal_log.txt` (root pointer file indicating latest integrator-specific log)
 
+Notes on exports and validation input:
+- The export step now resamples the integrator outputs onto a uniform fixed-time grid (default 10 s) before writing CSVs. The export uses a shape-preserving non-linear interpolator to avoid flattening non-linear orbital motion.
+- The resampling step is interactive at export time: the user is prompted for the export grid step in seconds (press Enter to accept the default 10 s).
+- Validation routines (`validation/*`) prefer the exported CSV artifacts when present. `leo_simulator.py` reads the exported `orbit_cartesian.csv` after export and passes that fixed-grid `t,y` to the validators so validation runs against the exported, uniformly-gridded dataset.
+
 ## 2. STK Post-Processing Program: STK_output_energy_angular_momentum_errors.py
 
 #### 2.1 What It Does
 
 This script reads an STK results CSV (default: `STK_input/Satellite1_Results.csv`) and extracts:
 
-- `Delaunay_G (m^2/sec)` (specific angular momentum proxy)
-- `Semi-major Axis (m)`
+- `Delaunay_G (km^2/sec)` (specific angular momentum proxy)
+- `Semi-major Axis (km)`
 
 It computes specific orbital energy using `epsilon = -mu / (2a)` (where `mu` is Earth's gravitational parameter) and generates:
 
-- Angular momentum error plot (`h - analytical_h`)
-- Energy error plot (`epsilon - analytical_epsilon`)
+- Angular momentum error plot (`h - mean(h)`)
+- Energy error plot (`epsilon - mean(epsilon)`)
 - Optional CSV of time, angular momentum, and computed energy
 
 ### 2.2 CLI Interface
@@ -139,6 +145,10 @@ Key implementation details in the current `main` branch:
 
 Creates simulation result artifacts: Cartesian history CSV, Keplerian elements CSV (via `keplerian_from_eci`), energy and angular momentum time series CSVs, and console summaries.
 
+Changes (recent):
+- Resamples the integrator output onto a uniform grid prior to writing CSVs (default 10 s step). The interpolator used is shape-preserving (PCHIP) to retain non-linear trajectory features.
+- Writes an additional `orbit_angular_momentum.csv` containing the angular momentum vector components (`hx,hy,hz`), magnitude `h_mag`, and relative/absolute deviations.
+
 ### 3.9 `src/symplectic_integrate.py`
 
 Standalone fixed-step Velocity Verlet (symplectic leapfrog) integrator used for the `--integrator symplectic` propagation pathway.
@@ -162,13 +172,19 @@ Computes and reports conservation performance:
 - Prints analytical expected specific energy from orbit parameters for comparison
 - Writes `energy_conservation.csv` and `angular_momentum_conservation.csv`
 
+Behavior update: when present, `validation/energy_check.py` will read `orbit_energy.csv` and/or `orbit_angular_momentum.csv` from the run output folder and use those exported series for checks; otherwise it falls back to computing the same metrics from the provided integrator arrays.
+
 ### 4.2 `validation/compare_analytical.py`
 
 Compares numerical trajectory with the analytical two-body reference, reporting position error (max/mean/RMS), relative error, and period sanity checks. Outputs `analytical_comparison.csv`.
 
+Behavior update: `compare_analytical.py` will use `orbit_cartesian.csv` from the output folder when present (positions + velocities if available) for analytical position comparisons; otherwise it uses the arrays passed by the caller.
+
 ### 4.3 `validation/plot_conservation.py`
 
 Generates diagnostic plots of energy and angular momentum vs. time, including zoomed error panels against the analytical value reference line. Outputs PNGs under `output/`.
+
+Behavior update: `plot_conservation.py` will read `orbit_energy.csv` and `orbit_angular_momentum.csv` when both are available and plot those exported series; if not present it computes energy and |h| from the provided `y_matrix`.
 
 ## 5. Data and Artifact Notes
 
