@@ -151,15 +151,42 @@ Changes (recent):
 
 ### 3.9 `src/symplectic_integrate.py`
 
-Standalone fixed-step Velocity Verlet (symplectic leapfrog) integrator used for the `--integrator symplectic` propagation pathway.
+Implicit Gauss–Legendre symplectic integrator used for the `--integrator symplectic` propagation pathway. This is a fully-implicit Runge–Kutta collocation method that is symplectic for Hamiltonian systems (including the two-body problem) and achieves order 8 using s=4 stages.
 
-Key details:
+**Method**
 
-- Method: kick-drift-kick Velocity Verlet update
-- Intended state layout: even-sized `[r, v]` state vector (for this project: `[x, y, z, vx, vy, vz]`)
-- Output behavior: returns states exactly at requested `t_eval` times
-- Option handling: uses `SymplecticStep` when provided; otherwise falls back to `InternalStep` / `InitialStep`
-- Return contract: `(t_eval, y_out, stats)` where `stats` includes accepted/rejected step counters, function evaluations, final time/state, and first accepted step metadata for consistent reporting with RK78 path
+- **Butcher tableau**: s=4 Gauss–Legendre collocation (order 2s = 8). Nodes `c` are Legendre quadrature points shifted from [-1, 1] to [0, 1]; weights `b` are the corresponding quadrature weights; the RK matrix `A` is obtained by integrating the Lagrange basis polynomials from 0 to each `c_i`.
+- **Nonlinear solve**: At each step, the stage derivatives `K_i` are solved via SciPy's `scipy.optimize.root` using the MINPACK `hybr` (modified Powell hybrid) method. The system of `s × (2d)` equations is packed into a single residual vector; the Jacobian is not supplied explicitly (approximated internally by `hybr`).
+- **Warm start**: The converged `K` from the previous accepted step is used as the initial guess for the next step's nonlinear solve. If that solve fails, the integrator retries with a fallback initial guess built from the RHS evaluated at the current state.
+- **Tolerance control**: The solver tolerance is configurable via the `GaussLegendreTol` option (default `1e-10`). Additional `hybr`-specific options `GaussLegendreMaxFEV` and `GaussLegendreXtol` are also exposed.
+- **RHS specialization**: The integrator uses an internal two-body RHS (`_two_body_rhs`) built from `_acceleration` with the gravitational parameter `mu` from options (defaults to `constants().mu_earth`). The `fun` parameter is accepted for API compatibility but is not used; the integrator is specialized to central-body gravity.
+
+**State layout and step control**
+
+- **State vector**: Even-sized `[r, v]` layout — `[x, y, z, vx, vy, vz]` for this project. The dimension `d` is inferred as `y.size // 2`.
+- **Fixed step size**: Determined from options, checked in order `SymplecticStep` → `InternalStep` → `InitialStep`, defaulting to 1.0 s. The step size is held constant across the integration.
+- **Output behavior**: Returns states exactly at requested `t_eval` times by clamping the final step of each output interval to land on the next output time.
+- **Direction handling**: Automatically detects forward or backward integration from the sign of `t_eval[-1] - t_eval[0]`.
+
+**Return contract**
+
+`(t_eval, y_out, stats)` where `stats` is a `SymplecticStats` dataclass with:
+
+| Field | Description |
+|---|---|
+| `accepted_steps` | Number of successful Gauss–Legendre steps taken |
+| `rejected_steps` | Always 0 (step rejection is not implemented for the implicit solver) |
+| `function_evaluations` | Total RHS evaluations during nonlinear solves |
+| `final_time` | Time reached at end of integration |
+| `final_state` | State vector at final time |
+| `first_attempt_error_norm` | Always `NaN` (not applicable to the implicit solver) |
+| `first_accepted_step` | Magnitude of the first completed step (seconds) |
+
+The `SymplecticStats` structure mirrors RK78's stats interface for consistent downstream reporting.
+
+**Symplecticity and conservation properties**
+
+As a Gauss–Legendre Runge–Kutta method, the integrator is symplectic for Hamiltonian systems and exactly conserves quadratic first integrals (including angular momentum components in the two-body problem). It is not energy-preserving exactly (unlike, e.g., a projection method), but owing to its high order and symplectic nature, energy drift is bounded over long integration intervals — a key advantage over non-symplectic methods for orbital dynamics.
 
 ## 4. Validation Module Documentation (validation/)
 
@@ -222,5 +249,3 @@ Use a custom STK file and show plots interactively:
 ```bash
 python STK_output_energy_angular_momentum_errors.py /absolute/path/to/Satellite1_Results.csv --show
 ```
-
-
