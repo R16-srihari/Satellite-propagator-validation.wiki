@@ -58,7 +58,26 @@ python -c "from leo_simulator import run_simulation; run_simulation(['--integrat
 The default integrator is `rk78` when `--integrator` is not provided.
 All three modes run the same simulation workflow and write outputs to `output/<integrator>/`.
 
-### 1.3 Generated Outputs
+### 1.3 Validation Plot Workflow
+
+`validation/compare_analytical.py` adds a comparison dashboard that quantifies deviation between the propagated trajectory, the analytical two-body solution, and STK when available. The script computes time-series errors for position, velocity, specific angular momentum, and specific orbital energy, then saves a set of PNG plots under `output/validation/`. The files are generated automatically by `leo_simulator.py` after each run and are also available as a standalone command:
+
+```bash
+python -m validation.compare_analytical --show
+```
+
+Interpretation guidance:
+- Small, bounded curves indicate good agreement and stable conservation.
+- Growing or oscillatory trends indicate drift, phase error, or numerical instability.
+- STK velocity is not available in the CSV, so the velocity-error PNG set is integrator-vs-analytical only; STK is omitted from those plots.
+
+Assumptions:
+- STK uses `Delaunay_G` as the specific angular momentum magnitude and `Semimajor_Axis` to compute `ε = -μ/(2a)`.
+- Integrator values use `h = r × v` and `ε = v²/2 − μ/r`.
+- All time axes are seconds from the OPM epoch (`t = 0` at the OPM epoch).
+- `μ = constants().mu_earth = 3.986004418e14 m^3/s^2`.
+
+### 1.4 Generated Outputs
 
 - `output/<integrator>/orbit_cartesian.csv`
 - `output/<integrator>/orbit_elements.csv`
