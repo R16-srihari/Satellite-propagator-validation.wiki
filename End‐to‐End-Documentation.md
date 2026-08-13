@@ -9,7 +9,7 @@ This document consolidates the repository's end-to-end usage and module details.
 - Loads orbit summary parameters (defaults or STK_input/Satellite1.opm when available)
 - Builds the propagated initial state directly from OPM Cartesian fields (`X`, `Y`, `Z`, `X_DOT`, `Y_DOT`, `Z_DOT`) when present
 - Uses Keplerian-to-ECI conversion only as a fallback initialization path when OPM Cartesian fields are unavailable
-- Integrates trajectory over 24 hours using a selectable propagation scheme (`rk78` or `symplectic`)
+- Integrates trajectory over 24 hours using a selectable propagation scheme (`pd853` or `symplectic`)
 - Exports Cartesian states, orbital elements, and conservation metrics to CSV
 - Runs validation routines (energy, angular momentum, analytical comparison)
 - Produces conservation plots using analytical-state baselines for error visualization
@@ -40,7 +40,7 @@ python -m leo_simulator
 - Module execution with explicit integrator:
 
 ```bash
-python -m leo_simulator --integrator rk78
+python -m leo_simulator --integrator pd853
 ```
 
 - Programmatic execution:
@@ -55,21 +55,44 @@ python -c "from leo_simulator import run_simulation; run_simulation()"
 python -c "from leo_simulator import run_simulation; run_simulation(['--integrator', 'symplectic'])"
 ```
 
-The default integrator is `rk78` when `--integrator` is not provided.
+The default integrator is `pd853` when `--integrator` is not provided.
 All three modes run the same simulation workflow and write outputs to `output/<integrator>/`.
 
 ### 1.3 Validation Plot Workflow
 
-`validation/compare_analytical.py` adds a comparison dashboard that quantifies deviation between the propagated trajectory, the analytical two-body solution, and STK when available. The script computes time-series errors for position, velocity, specific angular momentum, and specific orbital energy, then saves a set of PNG plots under `output/validation/`. The files are generated automatically by `leo_simulator.py` after each run and are also available as a standalone command:
+`validation/compare_analytical.py` provides two entry points:
+
+- `compare_analytical(...)` — reports scalar and vector statistics (mean/max absolute and relative error) for position, velocity, specific orbital energy, and specific angular momentum magnitude, and writes `analytical_comparison.csv` to the integrator output folder.
+- `create_comparison_plots(...)` — builds a validation dashboard that quantifies the deviation between the propagated trajectory, the analytical two-body solution, and the STK reference. It writes a set of PNG plots and error CSVs under `output/<integrator>/STKcomparison/`.
+
+The plot set is generated automatically by `leo_simulator.py` after each run and is also available as a standalone command:
 
 ```bash
 python -m validation.compare_analytical --show
 ```
 
+The CLI defaults point `--output-dir` at the repository `output/` directory and `--integrator` at `pd853`, so by default artifacts land in `output/pd853/STKcomparison/`. Use the optional flags to target a different integrator run, STK results file, or OPM orbit file:
+
+```bash
+python -m validation.compare_analytical \
+  --output-dir output \
+  --integrator symplectic \
+  --stk-csv STK_input/Satellite1_Results.csv \
+  --orbit STK_input/Satellite1.opm \
+  --show
+```
+
+Artifacts written to `output/<integrator>/STKcomparison/`:
+
+- `comparison_errors.csv` — integrator-vs-analytical error time series (position, velocity, angular momentum, energy)
+- `stk_comparison_errors.csv` — STK-vs-analytical error time series (only when the STK CSV is available)
+- PNG plots: `x_position_error.png`, `y_position_error.png`, `z_position_error.png`, `position_error.png`, `vx_error.png`, `vy_error.png`, `vz_error.png`, `velocity_error.png`, `angular_momentum_error.png`, `energy_error.png`
+
+Each error plot overlays the integrator curve with the STK curve (dashed) when STK data is available. STK velocity is read directly from the `Vx (km/sec)`, `Vy (km/sec)`, `Vz (km/sec)` columns, so the velocity-error plots include the STK reference whenever those columns are present.
+
 Interpretation guidance:
 - Small, bounded curves indicate good agreement and stable conservation.
 - Growing or oscillatory trends indicate drift, phase error, or numerical instability.
-- STK velocity is not available in the CSV, so the velocity-error PNG set is integrator-vs-analytical only; STK is omitted from those plots.
 
 Assumptions:
 - STK uses `Delaunay_G` as the specific angular momentum magnitude and `Semimajor_Axis` to compute `ε = -μ/(2a)`.
@@ -79,16 +102,27 @@ Assumptions:
 
 ### 1.4 Generated Outputs
 
-- `output/<integrator>/orbit_cartesian.csv`
-- `output/<integrator>/orbit_elements.csv`
-- `output/<integrator>/orbit_energy.csv`
- - `output/<integrator>/orbit_angular_momentum.csv`  
-- `output/<integrator>/energy_conservation.csv`
-- `output/<integrator>/angular_momentum_conservation.csv`
-- `output/<integrator>/analytical_comparison.csv`
-- `output/<integrator>/energy_vs_time.png`
-- `output/<integrator>/angular_momentum_vs_time.png`
-- `output/<integrator>/terminal_log.txt`
+Integrator output directory (`output/<integrator>/`):
+
+- `orbit_cartesian.csv`
+- `orbit_elements.csv`
+- `orbit_energy.csv`
+- `orbit_angular_momentum.csv`
+- `analytical_comparison.csv`
+- `energy_error.png`
+- `angular_momentum_error.png`
+- `terminal_log.txt`
+
+Validation plot directory (`output/<integrator>/STKcomparison/`):
+
+- `comparison_errors.csv`
+- `stk_comparison_errors.csv` (only when the STK CSV is available)
+- `x_position_error.png`, `y_position_error.png`, `z_position_error.png`, `position_error.png`
+- `vx_error.png`, `vy_error.png`, `vz_error.png`, `velocity_error.png`
+- `angular_momentum_error.png`, `energy_error.png`
+
+Root pointer file:
+
 - `output/terminal_log.txt` (root pointer file indicating latest integrator-specific log)
 
 Notes on exports and validation input:
@@ -103,7 +137,7 @@ Notes on exports and validation input:
 This script reads an STK results CSV (default: `STK_input/Satellite1_Results.csv`) and extracts:
 
 - `Delaunay_G (km^2/sec)` (specific angular momentum proxy)
-- `Semi-major Axis (km)`
+- `Semimajor_Axis (km)`
 
 It computes specific orbital energy using `epsilon = -mu / (2a)` (where `mu` is Earth's gravitational parameter) and generates:
 
@@ -147,7 +181,7 @@ Converts ECI Cartesian state back to Keplerian elements, computing semi-major ax
 
 Computes a reference Keplerian state at a requested time. Uses a circular-orbit shortcut when applicable, or solves Kepler's equation for elliptic cases and converts to ECI.
 
-### 3.7 `src/rk78_integrate.py`
+### 3.7 `src/pd853_integrate.py`
 
 Adaptive DOP853-coefficient RK7(8)-style integrator with embedded error control and adaptive step-size selection.
 
@@ -201,7 +235,7 @@ Implicit Gauss–Legendre symplectic integrator used for the `--integrator sympl
 | `first_attempt_error_norm` | Always `NaN` (not applicable to the implicit solver) |
 | `first_accepted_step` | Magnitude of the first completed step (seconds) |
 
-The `SymplecticStats` structure mirrors RK78's stats interface for consistent downstream reporting.
+The `SymplecticStats` structure mirrors PD853's stats interface for consistent downstream reporting.
 
 **Symplecticity and conservation properties**
 
@@ -209,38 +243,42 @@ As a Gauss–Legendre Runge–Kutta method, the integrator is symplectic for Ham
 
 ## 4. Validation Module Documentation (validation/)
 
-### 4.1 `validation/energy_check.py`
+### 4.1 Conservation error series (energy and angular momentum)
 
-Computes and reports conservation performance:
+Specific orbital energy and angular-momentum error series are generated at export time and consumed by the validation routines:
 
-- Specific orbital energy drift relative to the initial numerical state
-- Specific angular momentum drift relative to the initial numerical state
-- Prints analytical expected specific energy from orbit parameters for comparison
-- Writes `energy_conservation.csv` and `angular_momentum_conservation.csv`
-
-Behavior update: when present, `validation/energy_check.py` will read `orbit_energy.csv` and/or `orbit_angular_momentum.csv` from the run output folder and use those exported series for checks; otherwise it falls back to computing the same metrics from the provided integrator arrays.
+- `src/export_results.py` writes `orbit_energy.csv` and `orbit_angular_momentum.csv` with columns `time_s`, the conserved quantity, and the absolute/relative deviations (`dE_abs`, `dE_rel`, `dH_abs`, `dH_rel`).
+- `compare_analytical()` reads those CSV error columns to report scalar conservation statistics.
+- `plot_conservation()` (see 4.3) reads the same exported series to produce `energy_error.png` and `angular_momentum_error.png`.
 
 ### 4.2 `validation/compare_analytical.py`
 
-Compares numerical trajectory with the analytical two-body reference, reporting position error (max/mean/RMS), relative error, and period sanity checks. Outputs `analytical_comparison.csv`.
+Provides two comparison paths against the analytical two-body reference:
 
-Behavior update: `compare_analytical.py` will use `orbit_cartesian.csv` from the output folder when present (positions + velocities if available) for analytical position comparisons; otherwise it uses the arrays passed by the caller.
+- `compare_analytical(t_vector, y_matrix, orbit_params, output_dir)` — prints scalar and vector error statistics and writes `analytical_comparison.csv`. It treats the exported CSVs as the source of truth and reads `orbit_cartesian.csv`, `orbit_energy.csv`, and `orbit_angular_momentum.csv` from the output folder, requiring identical row counts across the three files.
+
+- `create_comparison_plots(output_dir, orbit_params, integrator='pd853', stk_csv=None, show=False)` — creates the validation plot set under `output/<integrator>/STKcomparison/`:
+  - Computes integrator-vs-analytical errors for position, velocity, specific angular momentum, and specific orbital energy from `orbit_cartesian.csv`.
+  - Loads the STK reference CSV via `_load_stk_reference` (defaults to `STK_input/Satellite1_Results.csv`), converting km/seconds units to SI and using a case-insensitive column lookup. Position, velocity, `Delaunay_G`, and `Semimajor_Axis` columns are consumed when present; km-units values are converted to meters.
+  - Interpolates the analytical reference onto the STK time grid and writes `stk_comparison_errors.csv` with STK-vs-analytical errors.
+  - Writes PNG error plots for the x/y/z position components, position magnitude, vx/vy/vz velocity components, velocity magnitude, |h|, and specific energy, each overlaid with the STK curve (dashed) when STK data is available.
+  - Parses the OPM file (`--orbit`, default `STK_input/Satellite1.opm`) via `_load_orbit_from_opm` to build the `OrbitParameters` baseline; falls back to `orbital_parameters(verbose=False)` if the file is missing.
 
 ### 4.3 `validation/plot_conservation.py`
 
-Generates diagnostic plots of energy and angular momentum vs. time, including zoomed error panels against the analytical value reference line. Outputs PNGs under `output/`.
+Generates diagnostic single-panel error plots of specific orbital energy and specific angular momentum vs. time against the analytical-value baselines. Outputs `energy_error.png` and `angular_momentum_error.png` under `output/<integrator>/`.
 
-Behavior update: `plot_conservation.py` will read `orbit_energy.csv` and `orbit_angular_momentum.csv` when both are available and plot those exported series; if not present it computes energy and |h| from the provided `y_matrix`.
+Behavior update: `plot_conservation.py` will read `orbit_energy.csv` and `orbit_angular_momentum.csv` when both are available and plot the exported `dE_abs`/`dH_abs` error series; if not present it computes energy and |h| from the provided `y_matrix`.
 
 ## 5. Data and Artifact Notes
 
 ### 5.1 STK input data
 
-`STK_input/Satellite1_Results.csv` is intentionally not tracked in git. Maintain canonical STK input as a release asset using `scripts/update_release_asset.sh` or `scripts/update_release_asset.ps1`.
+`STK_input/Satellite1_Results.csv` is intentionally not tracked in git. Maintain canonical STK input as a release asset using `Releases-scripts/update_release_asset.sh` or `Releases-scripts/update_release_asset.ps1`.
 
 ### 5.2 Runtime output
 
-Simulation artifacts are written to `output/<integrator>/` by default, where `<integrator>` is `rk78` or `symplectic`.
+Simulation artifacts are written to `output/<integrator>/` by default, where `<integrator>` is `pd853` or `symplectic`.
 The root `output/terminal_log.txt` is retained as a pointer to the latest integrator-specific log.
 
 ### 5.3 Typical Workflows (quick commands)
