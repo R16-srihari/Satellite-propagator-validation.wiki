@@ -82,6 +82,8 @@ python -m validation.compare_analytical \
   --show
 ```
 
+> **Note:** The default paths `STK_input/Satellite1_Results.csv` and `STK_input/Satellite1.opm` refer to files that are **gitignored** and must be placed manually in `STK_input/` before running. See §5.1 for details.
+
 Artifacts written to `output/<integrator>/STKcomparison/`:
 
 - `comparison_errors.csv` — integrator-vs-analytical error time series (position, velocity, angular momentum, energy)
@@ -126,8 +128,8 @@ Root pointer file:
 - `output/terminal_log.txt` (root pointer file indicating latest integrator-specific log)
 
 Notes on exports and validation input:
-- The export step now resamples the integrator outputs onto a uniform fixed-time grid (default 10 s) before writing CSVs. The export uses a shape-preserving non-linear interpolator to avoid flattening non-linear orbital motion.
-- The resampling step is interactive at export time: the user is prompted for the export grid step in seconds (press Enter to accept the default 10 s).
+- The export step now resamples the integrator outputs onto a uniform fixed-time grid (default 10 s) before writing CSVs. The export uses a shape-preserving non-linear interpolator (PCHIP) to avoid flattening non-linear orbital motion.
+- The resampling step is interactive in `leo_simulator.py` before integration: the user is prompted for the export grid step in seconds (press Enter to accept the default 10 s).
 - Validation routines (`validation/*`) prefer the exported CSV artifacts when present. `leo_simulator.py` reads the exported `orbit_cartesian.csv` after export and passes that fixed-grid `t,y` to the validators so validation runs against the exported, uniformly-gridded dataset.
 
 ## 2. STK Post-Processing Program: STK_output_energy_angular_momentum_errors.py
@@ -211,7 +213,7 @@ Implicit Gauss–Legendre symplectic integrator used for the `--integrator sympl
 - **Butcher tableau**: s=4 Gauss–Legendre collocation (order 2s = 8). Nodes `c` are Legendre quadrature points shifted from [-1, 1] to [0, 1]; weights `b` are the corresponding quadrature weights; the RK matrix `A` is obtained by integrating the Lagrange basis polynomials from 0 to each `c_i`.
 - **Nonlinear solve**: At each step, the stage derivatives `K_i` are solved via SciPy's `scipy.optimize.root` using the MINPACK `hybr` (modified Powell hybrid) method. The system of `s × (2d)` equations is packed into a single residual vector; the Jacobian is not supplied explicitly (approximated internally by `hybr`).
 - **Warm start**: The converged `K` from the previous accepted step is used as the initial guess for the next step's nonlinear solve. If that solve fails, the integrator retries with a fallback initial guess built from the RHS evaluated at the current state.
-- **Tolerance control**: The solver tolerance is configurable via the `GaussLegendreTol` option (default `1e-10`). Additional `hybr`-specific options `GaussLegendreMaxFEV` and `GaussLegendreXtol` are also exposed.
+- **Tolerance control**: The solver tolerance is configurable via the `GaussLegendreTol` option (default `1e-14`). Additional `hybr`-specific options `GaussLegendreMaxFEV` and `GaussLegendreXtol` are also exposed.
 - **RHS specialization**: The integrator uses an internal two-body RHS (`_two_body_rhs`) built from `_acceleration` with the gravitational parameter `mu` from options (defaults to `constants().mu_earth`). The `fun` parameter is accepted for API compatibility but is not used; the integrator is specialized to central-body gravity.
 
 **State layout and step control**
@@ -274,7 +276,13 @@ Behavior update: `plot_conservation.py` will read `orbit_energy.csv` and `orbit_
 
 ### 5.1 STK input data
 
-`STK_input/Satellite1_Results.csv` is intentionally not tracked in git. Maintain canonical STK input as a release asset using `Releases-scripts/update_release_asset.sh` or `Releases-scripts/update_release_asset.ps1`.
+> **Important:** Both `STK_input/Satellite1.opm` and `STK_input/Satellite1_Results.csv` are **gitignored** (explicitly listed in `.gitignore`). They are not tracked in version control.
+
+You must place these files manually in the `STK_input/` directory before running the simulation:
+- `Satellite1.opm` — Orbit Parameter Message file containing initial Cartesian state (`X`, `Y`, `Z`, `X_DOT`, `Y_DOT`, `Z_DOT`) and Keplerian elements
+- `Satellite1_Results.csv` — STK-generated trajectory results with position, velocity, and orbital elements
+
+Example files with the expected format are provided in the repository as `Satellite1.opm.example` and `Satellite1_Results.csv.example` (these *are* tracked in git).
 
 ### 5.2 Runtime output
 
