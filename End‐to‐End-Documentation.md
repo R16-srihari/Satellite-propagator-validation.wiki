@@ -63,7 +63,7 @@ All three modes run the same simulation workflow and write outputs to `output/<i
 `validation/compare_analytical.py` provides two entry points:
 
 - `compare_analytical(...)` — reports scalar and vector statistics (mean/max absolute and relative error) for position, velocity, specific orbital energy, and specific angular momentum magnitude, and writes `analytical_comparison.csv` to the integrator output folder.
-- `create_comparison_plots(...)` — builds a validation dashboard that quantifies the deviation between the propagated trajectory, the analytical two-body solution, and the STK reference. It writes a set of PNG plots and error CSVs under `output/<integrator>/STKcomparison/`.
+- `create_comparison_plots(...)` — builds a validation dashboard that quantifies the deviation of the propagated (integrator) trajectory from **two references**: the analytical two-body solution and the **STK simulation results** (`STK_input/Satellite1_Results.csv`, the trajectory produced by the STK simulation). It writes a set of PNG plots and error CSVs under `output/<integrator>/STKcomparison/`.
 
 The plot set is generated automatically by `leo_simulator.py` after each run and is also available as a standalone command:
 
@@ -84,7 +84,7 @@ python -m validation.compare_analytical \
 
 > **Note:** The default paths `STK_input/Satellite1_Results.csv` and `STK_input/Satellite1.opm` refer to files that are **gitignored** and must be placed manually in `STK_input/` before running. See §5.1 for details.
 
-Artifacts written to `output/<integrator>/STKcomparison/`:
+Artifacts written to `output/<integrator>/STKcomparison/` (the integrator and the STK simulation results, each compared against the analytical reference):
 
 - `comparison_errors.csv` — integrator-vs-analytical error time series (position, velocity, angular momentum, energy)
 - `stk_comparison_errors.csv` — STK-vs-analytical error time series (only when the STK CSV is available)
@@ -102,6 +102,8 @@ Assumptions:
 - All time axes are seconds from the OPM epoch (`t = 0` at the OPM epoch).
 - `μ = constants().mu_earth = 3.986004418e14 m^3/s^2`.
 
+A separate **comparative** workflow overlays the `pd853` and `symplectic` error curves against each other. See §4.4 (`validation/comparative_plots.py`) for the overlay/report generator and §4.5 (`validation/compare_integrators.py`) for the standalone orchestrator CLI.
+
 ### 1.4 Generated Outputs
 
 Integrator output directory (`output/<integrator>/`):
@@ -115,7 +117,7 @@ Integrator output directory (`output/<integrator>/`):
 - `angular_momentum_error.png`
 - `terminal_log.txt`
 
-Validation plot directory (`output/<integrator>/STKcomparison/`):
+Validation plot directory (`output/<integrator>/STKcomparison/`) — comparison against the STK simulation results and the analytical reference:
 
 - `comparison_errors.csv`
 - `stk_comparison_errors.csv` (only when the STK CSV is available)
@@ -259,7 +261,7 @@ Provides two comparison paths against the analytical two-body reference:
 
 - `compare_analytical(t_vector, y_matrix, orbit_params, output_dir)` — prints scalar and vector error statistics and writes `analytical_comparison.csv`. It treats the exported CSVs as the source of truth and reads `orbit_cartesian.csv`, `orbit_energy.csv`, and `orbit_angular_momentum.csv` from the output folder, requiring identical row counts across the three files.
 
-- `create_comparison_plots(output_dir, orbit_params, integrator='pd853', stk_csv=None, show=False)` — creates the validation plot set under `output/<integrator>/STKcomparison/`:
+- `create_comparison_plots(output_dir, orbit_params, integrator='pd853', stk_csv=None, show=False)` — creates the validation plot set under `output/<integrator>/STKcomparison/`, comparing the integrator output against the **STK simulation results** (`stk_csv`, default `STK_input/Satellite1_Results.csv`) and the analytical reference:
   - Computes integrator-vs-analytical errors for position, velocity, specific angular momentum, and specific orbital energy from `orbit_cartesian.csv`.
   - Loads the STK reference CSV via `_load_stk_reference` (defaults to `STK_input/Satellite1_Results.csv`), converting km/seconds units to SI and using a case-insensitive column lookup. Position, velocity, `Delaunay_G`, and `Semimajor_Axis` columns are consumed when present; km-units values are converted to meters.
   - Interpolates the analytical reference onto the STK time grid and writes `stk_comparison_errors.csv` with STK-vs-analytical errors.
@@ -271,6 +273,79 @@ Provides two comparison paths against the analytical two-body reference:
 Generates diagnostic single-panel error plots of specific orbital energy and specific angular momentum vs. time against the analytical-value baselines. Outputs `energy_error.png` and `angular_momentum_error.png` under `output/<integrator>/`.
 
 Behavior update: `plot_conservation.py` will read `orbit_energy.csv` and `orbit_angular_momentum.csv` when both are available and plot the exported `dE_abs`/`dH_abs` error series; if not present it computes energy and |h| from the provided `y_matrix`.
+
+### 4.4 `validation/comparative_plots.py`
+
+Generates **side-by-side comparison plots** between the `pd853` and `symplectic` integrators by overlaying their conservation-error curves against the analytical two-body reference. The module reads the `analytical_comparison.csv` files produced by `compare_analytical()` for each integrator and writes all results to `output/comparison/`.
+
+Public entry point:
+
+- `create_comparative_plots(pd853_dir, symplectic_dir, output_dir=None, orbit_params=None, show=False, log_scale=True)` — returns the comparative output directory path (`Path`).
+  - Loads `analytical_comparison.csv` from each integrator directory (raises `FileNotFoundError` if either is missing, prompting you to run `compare_analytical()` first).
+  - If the two integrators share the same time grid, the curves are overlaid directly; otherwise both datasets are interpolated (`np.interp`) onto the union time grid before plotting.
+  - Builds four magnitude overlay plots (position `||r||`, velocity `||v||`, angular momentum `|h|`, specific energy) and two three-panel component overlay plots (position `x/y/z`, velocity `vx/vy/vz`).
+  - When `log_scale=True` (default), the magnitude and component plots use a symmetric-log (`symlog`, `linthresh=1e-15`) y-axis so that very small errors stay visible across the full dynamic range.
+  - Drops the first data point of every series before plotting so the `t = 0` transient does not dominate the comparison.
+  - Writes `summary_statistics.csv` with `integrator`, `metric`, `unit`, `max_abs`, `mean_abs`, and `rms` columns for both integrators.
+  - When `orbit_params` is supplied, also writes a Markdown `comparison_report.md` (orbit-parameter header, methodology, RMS summary table, detailed max/mean/RMS table, per-metric winner, and generated-plot listing).
+  - `output_dir` defaults to `<parent of pd853_dir>/comparison`, i.e. `output/comparison`.
+
+Metrics compared (integrator-vs-analytical):
+
+| Metric | CSV column in `analytical_comparison.csv` | Unit |
+|---|---|---|
+| Position error \|\|r\|\| | `r_error_norm_m` | m |
+| Position relative error | `r_error_rel` | 1 |
+| Velocity error \|\|v\|\| | `v_error_norm_ms` | m/s |
+| Velocity relative error | `v_error_rel` | 1 |
+| Angular momentum error \|h\| | `\|h\|_error_m2s` | m^2/s |
+| Angular momentum relative error | `\|h\|_error_rel` | 1 |
+| Energy error | `energy_error_Jkg` | J/kg |
+| Energy relative error | `energy_error_rel` | 1 |
+
+Curve styling: `pd853` is drawn as a solid blue line and `symplectic` as a dashed orange line.
+
+Artifacts written to `output/comparison/`:
+
+- `comparative_position_error.png`
+- `comparative_velocity_error.png`
+- `comparative_angular_momentum_error.png`
+- `comparative_energy_error.png`
+- `comparative_position_components.png` (x/y/z three-panel overlay)
+- `comparative_velocity_components.png` (vx/vy/vz three-panel overlay)
+- `summary_statistics.csv`
+- `comparison_report.md` (only when `orbit_params` is provided)
+
+### 4.5 `validation/compare_integrators.py`
+
+Standalone orchestrator that runs the **full** comparison pipeline for both integrators in one shot. It reuses `_load_orbit_from_opm`, `compare_analytical()`, and `create_comparison_plots()` from `validation.compare_analytical` plus `create_comparative_plots()` from `validation.comparative_plots`, and inserts the repository root into `sys.path` so it can be launched either as a script or as a module.
+
+Execution phases (`run_comparison(orbit_path, output_dir, comparison_dir=None, show=False) -> Path`):
+
+1. **Phase 0** — Load orbit parameters from the OPM file (`_load_orbit_from_opm`).
+2. **Phase 1** — For each integrator (`pd853` and `symplectic`): run `compare_analytical()` to (re)generate `analytical_comparison.csv`, then `create_comparison_plots()` to (re)generate the individual `output/<integrator>/STKcomparison/` plots (each integrator compared against the STK simulation results and the analytical reference).
+3. **Phase 2** — Run `create_comparative_plots()` with `log_scale=True` to overlay both integrators' error curves into `output/comparison/` and emit the summary report.
+4. **Phase 3** — Print the list of generated comparative outputs.
+
+CLI flags (`_parse_args`):
+
+| Flag | Default | Description |
+|---|---|---|
+| `--show` | off | Display generated plots interactively |
+| `--output-dir` | `<repo>/output` | Base output directory containing the `pd853/` and `symplectic/` sub-directories |
+| `--orbit` | `<repo>/STK_input/Satellite1.opm` | Path to the OPM file |
+| `--comparison-dir` | `<output-dir>/comparison` | Output directory for the comparative overlay plots |
+
+Example invocations:
+
+```bash
+python -m validation.compare_integrators
+python -m validation.compare_integrators --show
+python validation/compare_integrators.py --output-dir output
+python -m validation.compare_integrators --output-dir output --orbit STK_input/Satellite1.opm --comparison-dir output/comparison
+```
+
+> **Note:** This workflow assumes both integrator runs already exist under `output/<integrator>/` (i.e. that `python leo_simulator.py` and `python leo_simulator.py --integrator symplectic` have been executed). It regenerates the per-integrator `analytical_comparison.csv` files from the exported CSVs before building the overlays.
 
 ## 5. Data and Artifact Notes
 
@@ -288,6 +363,7 @@ Example files with the expected format are provided in the repository as `Satell
 
 Simulation artifacts are written to `output/<integrator>/` by default, where `<integrator>` is `pd853` or `symplectic`.
 The root `output/terminal_log.txt` is retained as a pointer to the latest integrator-specific log.
+The comparative integrator workflow (§4.4–§4.5) writes its overlay plots, `summary_statistics.csv`, and `comparison_report.md` to `output/comparison/`.
 
 ### 5.3 Typical Workflows (quick commands)
 
@@ -313,4 +389,16 @@ Use a custom STK file and show plots interactively:
 
 ```bash
 python STK_output_energy_angular_momentum_errors.py /absolute/path/to/Satellite1_Results.csv --show
+```
+
+Run the full `pd853`-vs-`symplectic` comparative analysis (regenerates the per-integrator comparisons and writes overlays plus a summary report to `output/comparison/`):
+
+```bash
+python -m validation.compare_integrators
+```
+
+Run the same comparative analysis and display the overlay plots interactively:
+
+```bash
+python -m validation.compare_integrators --show
 ```
